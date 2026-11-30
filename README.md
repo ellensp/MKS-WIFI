@@ -17,6 +17,8 @@ Not included: printer status or job control through the OctoPrint or PrusaLink i
 - A file smaller than one fragment (about 1 KB) could be sent without its end-of-file mark, which left the printer waiting for more data. The end is now marked reliably.
 - File names are shortened to 29 characters, keeping the extension. Marlin releases up to 2.1.3 hold the name in 30-byte buffers and can reset on a longer one.
 - An HTTP reply to an upload is sent only after the printer has closed the file, so a request that follows straight away (another upload, or `M23`) finds the printer ready.
+- An upload is reported as successful only when the printer says the file was saved, if the printer's firmware reports that. Marlin does once it has [the matching change](https://github.com/MarlinFirmware/Marlin/pulls?q=is%3Apr+%22Tell+the+MKS+WiFi+module+how+an+upload+ended%22). The printer sends exception code 3 when it accepts a transfer, then code 2 (saved) or 1 (failed) when it ends. With firmware that sends no code 3, the reply is as before.
+- The serial link changes to the file-transfer rate only when there is a fragment to send. It used to change right after the first frame, and anything the printer said about that frame was lost.
 
 ## Firmware files
 

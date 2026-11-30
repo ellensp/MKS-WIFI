@@ -147,6 +147,7 @@ char unbind_exec = 0;
 
 bool upload_error = false;
 bool upload_success = false;
+bool upload_reports_result = false; // The printer has said it will report how this transfer ends
 
 uint32_t lastBeatTick = 0;
 uint32_t lastStaticIpInfTick = 0;
@@ -1701,16 +1702,18 @@ void do_transfer()
 			break;
 			
 		case TRANSFER_GET_FILE:
+			readBytes = gFileFifo.pop((char *)blockBuf, FILE_BLOCK_SIZE);
+
+			// Go to the file rate only when there is a fragment to send. Until then the
+			// printer may still be answering the first frame at the normal rate.
 			//if(Serial.baudRate() != 4500000)
-			if(Serial.baudRate() != 1958400)
+			if((readBytes > 0 || rcv_end_flag) && Serial.baudRate() != 1958400)
 			{
 				Serial.flush();
 				Serial.begin(1958400);
 				// Serial.begin(4500000);
 			}
-			
-			 
-			readBytes = gFileFifo.pop((char *)blockBuf, FILE_BLOCK_SIZE);
+
 			if(readBytes > 0)
 			{
 				if(rcv_end_flag && (readBytes < FILE_BLOCK_SIZE))
@@ -2188,6 +2191,10 @@ static void except_msg_handle(uint8_t * msg, uint16_t msgLen)
 	else if(except_code == 0x2) // transfer sucessfully
 	{
 		upload_success = true;
+	}
+	else if(except_code == 0x3) // transfer started, and 0x1 or 0x2 will follow it
+	{
+		upload_reports_result = true;
 	}
 }
 
@@ -3019,6 +3026,7 @@ static int uploadBegin(String &FileName, uint32_t fileLen)
 	gFileFifo.reset();
 	upload_error = false;
 	upload_success = false;
+	upload_reports_result = false;
 
 	if(package_file_first((char *)FileName.c_str(), (int)fileLen) != 0)
 		transfer_file_flag = false;
@@ -3120,8 +3128,23 @@ static int uploadEnd()
 	// port, then lowers it. Return after that, so the client's next request (another
 	// upload, or M23) finds the printer listening.
 	now = millis();
-	while((digitalRead(McuTfrReadyPin) == LOW) && (millis() - now < 1000))
-		yield();
+	if(upload_reports_result)
+	{
+		// This printer says whether it saved the file, just before it lowers the line.
+		// Marlin gives up on a transfer 8 s after the last data it took, so allow for that.
+		while(!upload_success && !upload_error && (millis() - now < 12000))
+		{
+			uploadPollPrinter();
+			yield();
+		}
+		if(!upload_success)
+			return uploadAbort();
+	}
+	else
+	{
+		while((digitalRead(McuTfrReadyPin) == LOW) && (millis() - now < 1000))
+			yield();
+	}
 	now = millis();
 	while((digitalRead(McuTfrReadyPin) == HIGH) && (millis() - now < 5000))
 		yield();
