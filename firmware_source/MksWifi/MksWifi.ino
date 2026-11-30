@@ -13,6 +13,9 @@
 //#include "SPITransaction.h"
 #include "Config.h"
 #include "gcode.h"
+#if BGCODE_DECODE
+#include "bgcode_decoder.h"
+#endif
 //#include "tcp_handler.h";
 //#include "MksWifi.h"
 
@@ -2926,9 +2929,28 @@ static void uploadPollPrinter()
 	}
 }
 
+/**
+ * Prusa binary G-code. A printer that can read it says so with "Cap:BINARY_GCODE:1"
+ * in its M115 reply (see esp_data_parser). For any other printer a .bgcode upload is
+ * decoded here as it arrives and stored as plain G-code, in a file named .gcode.
+ */
+bool printerTakesBGCode = false;
+#if BGCODE_DECODE
+static BGCodeDecoder bgcodeDecoder;
+static bool bgcodeDecoding = false,
+            bgcodeBusy = false;      // Inside the decoder, which must not be freed under itself
+#endif
+
 // Give up on a transfer and go back to normal serial traffic
 static int uploadAbort()
 {
+#if BGCODE_DECODE
+	if(bgcodeDecoding && !bgcodeBusy)
+	{
+		bgcodeDecoder.release();
+		bgcodeDecoding = false;
+	}
+#endif
 	if(Serial.baudRate() != 115200)
 	{
 		Serial.flush();
@@ -2960,11 +2982,20 @@ static void fitFileName(String &name)
  * and wait for the printer to open the file. 'fileLen' is only informative for the
  * printer, which takes the end of the file from the flag on the last fragment.
  */
+static int uploadWriteRaw(const uint8_t *data, size_t len);
+#if BGCODE_DECODE
+static bool bgcodeSink(const uint8_t *data, size_t len) { return uploadWriteRaw(data, len) == UPLOAD_OK; }
+#endif
 
 static int uploadBegin(String &FileName, uint32_t fileLen)
 {
 	uint32_t now;
 
+#if BGCODE_DECODE
+	bgcodeDecoding = !printerTakesBGCode && BGCodeDecoder::isBGCodeName(FileName.c_str());
+	if(bgcodeDecoding)
+		FileName = FileName.substring(0, FileName.length() - strlen(".bgcode")) + ".gcode";
+#endif
 
 	fitFileName(FileName);
 
@@ -3002,11 +3033,19 @@ static int uploadBegin(String &FileName, uint32_t fileLen)
 	if(digitalRead(McuTfrReadyPin) == HIGH) // The printer isn't ready for data
 		upload_error = true;
 
-	return upload_error ? uploadAbort() : UPLOAD_OK;
+	if(upload_error)
+		return uploadAbort();
+
+#if BGCODE_DECODE
+	if(bgcodeDecoding)
+		bgcodeDecoder.begin(bgcodeSink);
+#endif
+
+	return UPLOAD_OK;
 }
 
 // Queue file data for the printer, sending fragments as the FIFO fills
-static int uploadWrite(const uint8_t *data, size_t len)
+static int uploadWriteRaw(const uint8_t *data, size_t len)
 {
 	uint32_t now = millis();
 	while(len > 0)
@@ -3030,6 +3069,22 @@ static int uploadWrite(const uint8_t *data, size_t len)
 	return UPLOAD_OK;
 }
 
+// Take the next part of an uploaded file, decoding it first if it is binary G-code
+static int uploadWrite(const uint8_t *data, size_t len)
+{
+#if BGCODE_DECODE
+	if(bgcodeDecoding)
+	{
+		bgcodeBusy = true;
+		const bool ok = bgcodeDecoder.write(data, len);
+		bgcodeBusy = false;
+
+		return ok ? UPLOAD_OK : uploadAbort(); // A bad file, or the printer stopped taking data
+	}
+#endif
+	return uploadWriteRaw(data, len);
+}
+
 // Send what is left, flag the last fragment and wait until the printer is listening again
 static int uploadEnd()
 {
@@ -3038,6 +3093,17 @@ static int uploadEnd()
 	if(upload_error)
 		return uploadAbort();
 
+#if BGCODE_DECODE
+	if(bgcodeDecoding)
+	{
+		bgcodeBusy = true;
+		const bool ok = bgcodeDecoder.end(); // Sends what the decoder still holds
+		bgcodeBusy = false;
+		if(!ok)
+			return uploadAbort();
+		bgcodeDecoding = false;
+	}
+#endif
 
 	// do_transfer() clears transfer_file_flag and rcv_end_flag when the last fragment has been sent
 	rcv_end_flag = true;

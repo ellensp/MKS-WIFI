@@ -6,6 +6,8 @@
 #include <FS.h>
 #include "gcode.h"
 
+extern bool printerTakesBGCode; // MksWifi.ino
+
 
 uint8_t temp_update_flag = 0;
 
@@ -280,8 +282,15 @@ void paser_cmd(uint8_t *cmdRxBuf)
 		gPrinterInf.print_file_inf.print_rate = line.toInt();
 		return;
 	}
+	else if(line.startsWith("Cap:BINARY_GCODE:"))
+	{
+		printerTakesBGCode = line.startsWith("1", strlen("Cap:BINARY_GCODE:"));
+		return;
+	}
 	else if(line.startsWith("FIRMWARE_NAME:"))
 	{
+		// The start of an M115 reply. Capability lines follow it.
+		printerTakesBGCode = false;
 		if(line.startsWith("Robin", strlen("FIRMWARE_NAME:")))
 		{
 			M3_TYPE = ROBIN;

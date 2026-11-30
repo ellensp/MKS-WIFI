@@ -25,6 +25,17 @@
 const int EspReqTransferPin = 0;  // GPIO0, output, indicates to the SAM that we want to send something
 const int McuTfrReadyPin = 4;     // GPIO4, input, indicates that MCU is ready to execute an SPI transaction
 
+/**
+ * Decode Prusa binary G-code (.bgcode) uploads and store them as plain G-code (.gcode),
+ * for printers whose firmware can't read .bgcode. A printer that reports
+ * "Cap:BINARY_GCODE:1" in its M115 reply gets the file as it was sent.
+ * Set to 0 to store every .bgcode upload unchanged. That also saves about 4.5 KB
+ * of RAM during an upload.
+ */
+#ifndef BGCODE_DECODE
+#define BGCODE_DECODE 1
+#endif
+
 #endif
 
 
