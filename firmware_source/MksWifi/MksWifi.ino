@@ -188,6 +188,7 @@ CLOUD_STATE cloud_state = CLOUD_NOT_CONNECT;
 
 TRANS_STATE transfer_state = TRANSFER_IDLE;
 int file_fragment = 0;
+bool last_fragment_sent = false;  // The fragment just packaged carries the last-fragment flag
 
 
 
@@ -222,6 +223,12 @@ ADC_MODE(ADC_VCC);          // need this for the ESP.getVcc() call to work
 void fsHandler();
 void handleGcode();
 void handleRrUpload();
+void handleApiVersion();
+void handleApiFilesPut();
+void startPendingPrint();
+void startPrintSoon(const String &fileName);
+void handleApiFilesPost();
+void handleApiFilesUpload();
 void  handleUpload();
 
 void urldecode(String &input);
@@ -474,6 +481,13 @@ void net_env_prepare()
 	
 	
 	onWifiConfig();
+
+	server.on("/api/version", HTTP_GET, handleApiVersion, NULL);
+	server.onPrefix("/api/v1/files", HTTP_PUT, handleApiFilesPut, NULL);
+	server.onPrefix("/api/files", HTTP_POST, handleApiFilesPost, handleApiFilesUpload);
+
+	static const char *headerKeys[] = { "Print-After-Upload" };
+	server.collectHeaders(headerKeys, sizeof(headerKeys) / sizeof(headerKeys[0]));
 
 	server.onPrefix("/upload", HTTP_ANY, handleUpload, handleRrUpload);		
 	
@@ -787,6 +801,8 @@ void loop()
 {
 	int i;
 
+	startPendingPrint();
+
 	//output_json();
 	
 	#if 1
@@ -925,6 +941,7 @@ void loop()
 									{
 
 										file_fragment = 0;
+										last_fragment_sent = false;
 										rcv_end_flag = false;
 										transfer_file_flag = true;
 
@@ -1696,10 +1713,12 @@ void do_transfer()
 				if(rcv_end_flag && (readBytes < FILE_BLOCK_SIZE))
 				{
 					file_fragment |= (1 << 31);	//the last fragment
+					last_fragment_sent = true;
 				}
 				else
 				{
 					file_fragment &= ~(1 << 31);
+					last_fragment_sent = false;
 				}
 
 				package_file_fragment(blockBuf, readBytes, file_fragment);
@@ -1717,6 +1736,7 @@ void do_transfer()
 				memset(blockBuf, 0, sizeof(blockBuf));
 				readBytes = 0;
 				file_fragment |= (1 << 31);	//the last fragment
+				last_fragment_sent = true;
 
 				package_file_fragment(blockBuf, readBytes, file_fragment);
 			
@@ -1775,7 +1795,9 @@ void do_transfer()
 			}
 			else
 			{
-				if(rcv_end_flag && (readBytes < FILE_BLOCK_SIZE))
+				// Finished only once the flagged fragment has gone out. rcv_end_flag alone can be set after
+				// a short unflagged fragment was packaged, and the printer would then wait for more.
+				if(last_fragment_sent)
 				{							
 					
 					if(Serial.baudRate() != 115200)
@@ -2861,203 +2883,360 @@ void handleGcode()
 #endif
 
 
-void handleUpload()
+// A file to select and start once the upload that sent it is over. Started from loop(), not
+// from the request handler, so the G-code frame can't be built while a file fragment is pending.
+#define PRINT_AFTER_UPLOAD_DELAY 500 // ms
+String pendingPrintFile;
+uint32_t pendingPrintAt = 0;
+
+// Select and start 'fileName' shortly after the upload that sent it
+void startPrintSoon(const String &fileName)
 {
+	pendingPrintFile = fileName;
+	pendingPrintAt = millis() + PRINT_AFTER_UPLOAD_DELAY;
+	if(pendingPrintAt == 0) pendingPrintAt = 1;
+}
 
+void startPendingPrint()
+{
+	if(pendingPrintAt == 0 || (int32_t)(millis() - pendingPrintAt) < 0) return;
+	if(transfer_file_flag || transfer_state != TRANSFER_IDLE) return;
 
-  uint32_t now;
-  uint8_t readBuf[1024];
+	// The printer only runs lines that end with a linefeed
+	String gcodeStr = "M23 ";
+	gcodeStr.concat(pendingPrintFile);
+	gcodeStr.concat("\nM24\n");
+	package_gcode(gcodeStr, false);
+	pendingPrintAt = 0;
+}
 
-  uint32_t postLength = server.getPostLength();
-  String uri = server.uri();
-  
+// Results of the upload functions
+#define UPLOAD_OK        0
+#define UPLOAD_CONFLICT  1   // Printing or a transfer is running
+#define UPLOAD_FAILED    2   // The printer didn't take the file, or the client stopped sending
 
-  if(uri != NULL)
-  {
-  	if((transfer_file_flag) || (transfer_state != TRANSFER_IDLE) || (gPrinterInf.print_state != PRINTER_IDLE))
-	{	
-		server.send(409, FPSTR(STR_MIME_TEXT_PLAIN), FPSTR("409 Conflict"));	
-		return;
+// Read and handle whatever the printer has sent
+static void uploadPollPrinter()
+{
+	int len = get_printer_reply();
+	if(len > 0)
+	{
+		esp_data_parser((char *)uart_rcv_package, len);
+		uart_rcv_index = 0;
 	}
-		
-  	if(server.hasArg((const char *) "X-Filename"))
-  	{
-  		if((transfer_file_flag) || (transfer_state != TRANSFER_IDLE))
-  		{
-  			server.send(500, FPSTR(STR_MIME_APPLICATION_JSON), FPSTR(STR_JSON_ERR_500_IS_BUSY));		
-			return;
-  		}
+}
 
-		file_fragment = 0;
-		rcv_end_flag = false;
-		transfer_file_flag = true;
-		gFileFifo.reset();
-		upload_error = false;
-		upload_success = false;
+// Give up on a transfer and go back to normal serial traffic
+static int uploadAbort()
+{
+	if(Serial.baudRate() != 115200)
+	{
+		Serial.flush();
+		Serial.begin(115200);
+	}
+	transfer_file_flag = false;
+	rcv_end_flag = false;
+	transfer_state = TRANSFER_IDLE;
+	return UPLOAD_FAILED;
+}
 
-		String FileName = server.arg((const char *) "X-Filename");
-		//package_gcode(FileName, true);
-		//transfer_state = TRANSFER_READY;
-		//digitalWrite(EspReqTransferPin, LOW);
-		//String fileNameAfterDecode = urlDecode(FileName);
-		//package_gcode(fileNameAfterDecode, true);
-		//transfer_state = TRANSFER_READY;
-		//digitalWrite(EspReqTransferPin, LOW);
-		if(package_file_first((char *)FileName.c_str(), (int)postLength) == 0)
+/**
+ * Shorten a file name to what the printer's firmware has room for, keeping the extension.
+ * Marlin copies the name from the first frame into 30-byte buffers without checking its
+ * length, so a longer name overwrites memory there and can crash the printer.
+ */
+#define UPLOAD_NAME_MAX 29
+static void fitFileName(String &name)
+{
+	if(name.length() <= UPLOAD_NAME_MAX) return;
+
+	int dot = name.lastIndexOf('.');
+	String ext = (dot > 0 && name.length() - dot <= 8) ? name.substring(dot) : String("");
+	name = name.substring(0, UPLOAD_NAME_MAX - ext.length()) + ext;
+}
+
+/**
+ * Start a file transfer to the printer's media: send the first frame with the file name
+ * and wait for the printer to open the file. 'fileLen' is only informative for the
+ * printer, which takes the end of the file from the flag on the last fragment.
+ */
+
+static int uploadBegin(String &FileName, uint32_t fileLen)
+{
+	uint32_t now;
+
+
+	fitFileName(FileName);
+
+	if((transfer_file_flag) || (gPrinterInf.print_state != PRINTER_IDLE))
+		return UPLOAD_CONFLICT;
+
+	// A status or G-code frame may be waiting to go out. Let it go first.
+	now = millis();
+	while((transfer_state != TRANSFER_IDLE) && (millis() - now < 3000))
+	{
+		do_transfer();
+		yield();
+	}
+	if(transfer_state != TRANSFER_IDLE)
+		return UPLOAD_CONFLICT;
+
+	file_fragment = 0;
+	last_fragment_sent = false;
+	rcv_end_flag = false;
+	transfer_file_flag = true;
+	gFileFifo.reset();
+	upload_error = false;
+	upload_success = false;
+
+	if(package_file_first((char *)FileName.c_str(), (int)fileLen) != 0)
+		transfer_file_flag = false;
+
+	// Wait 2s for the printer to take the first frame
+	for(int wait_tick = 0; wait_tick <= 20 && !upload_error; wait_tick++)
+	{
+		do_transfer();
+		delay(100);
+		uploadPollPrinter();
+	}
+	if(digitalRead(McuTfrReadyPin) == HIGH) // The printer isn't ready for data
+		upload_error = true;
+
+	return upload_error ? uploadAbort() : UPLOAD_OK;
+}
+
+// Queue file data for the printer, sending fragments as the FIFO fills
+static int uploadWrite(const uint8_t *data, size_t len)
+{
+	uint32_t now = millis();
+	while(len > 0)
+	{
+		do_transfer();
+		uploadPollPrinter();
+		if(upload_error)
+			return uploadAbort();
+
+		const int pushed = gFileFifo.push((char *)data, len);
+		if(pushed > 0)
 		{
-			/*transfer_state = TRANSFER_READY;
-			digitalWrite(EspReqTransferPin, LOW);*/
+			data += pushed;
+			len -= pushed;
+			now = millis();
+		}
+		else if(millis() - now >= 10000) // The printer stopped taking fragments
+			return uploadAbort();
+		yield();
+	}
+	return UPLOAD_OK;
+}
+
+// Send what is left, flag the last fragment and wait until the printer is listening again
+static int uploadEnd()
+{
+	uint32_t now;
+
+	if(upload_error)
+		return uploadAbort();
+
+
+	// do_transfer() clears transfer_file_flag and rcv_end_flag when the last fragment has been sent
+	rcv_end_flag = true;
+	now = millis();
+	while(transfer_file_flag && (millis() - now < 10000))
+	{
+		do_transfer();
+		yield();
+	}
+	if(transfer_file_flag)
+		return uploadAbort();
+
+	// The printer raises its ready line while it closes the file and restarts its serial
+	// port, then lowers it. Return after that, so the client's next request (another
+	// upload, or M23) finds the printer listening.
+	now = millis();
+	while((digitalRead(McuTfrReadyPin) == LOW) && (millis() - now < 1000))
+		yield();
+	now = millis();
+	while((digitalRead(McuTfrReadyPin) == HIGH) && (millis() - now < 5000))
+		yield();
+
+	return UPLOAD_OK;
+}
+
+// Send 'postLength' bytes of the request body to the printer's media as 'FileName'.
+// Used by /upload and the PrusaLink-style PUT.
+static int uploadToPrinter(String &FileName, uint32_t postLength)
+{
+	uint8_t readBuf[1024];
+
+	int result = uploadBegin(FileName, postLength);
+	if(result != UPLOAD_OK)
+		return result;
+
+	uint32_t now = millis();
+	while(postLength != 0)
+	{
+		const size_t len = server.readPostdata(server.client(), readBuf, postLength < sizeof(readBuf) ? postLength : sizeof(readBuf));
+		if(len > 0)
+		{
+			postLength -= len;
+			if(uploadWrite(readBuf, len) != UPLOAD_OK)
+				return UPLOAD_FAILED;
+			now = millis();
 		}
 		else
-		{
-			transfer_file_flag = false;
-		}
-		/*wait m3 reply for first frame*/
-		int wait_tick = 0;
-		while(1)
 		{
 			do_transfer();
-			
-			delay(100);
-
-			wait_tick++;
-
-			if(wait_tick > 20) // 2s
-			{
-				if(digitalRead(McuTfrReadyPin) == HIGH) // STM32 READY SIGNAL
-				{
-					upload_error = true;		
-				//	Serial.println("upload_error");
-				}
-				else
-				{
-			//		Serial.println("upload_sucess");
-				}
-				break;
-			}
-			
-			int len_get = get_printer_reply();
-			if(len_get > 0)
-			{
-				esp_data_parser((char *)uart_rcv_package, len_get);
-			
-				uart_rcv_index = 0;
-			}
-
-			if(upload_error)
-			{
-				break;
-			}
+			if(millis() - now >= 10000) // The client stopped sending
+				return uploadAbort();
 		}
-		
-		if(!upload_error)
-		{
-			
-			 now = millis();
-			do
-			{
-				do_transfer();
+		yield();
+	}
 
-				int len = get_printer_reply();
-			
-				if(len > 0)
-				{
-				//	Serial.println("rcv");
-					esp_data_parser((char *)uart_rcv_package, len);
-				
-					uart_rcv_index = 0;
-				}
+	return uploadEnd();
+}
 
-				if(upload_error || upload_success)
-				{
-					break;
-				}
-
-				if (postLength != 0)
-				{				  
-					uint32_t len = gFileFifo.left();
-
-
-
-					if (len > postLength)
-					{
-						 len = postLength;
-					}
-					if(len > sizeof(readBuf))
-					{
-						 len = sizeof(readBuf);
-					}	
-					if(len > 0)
-					{
-
-						size_t len2 = server.readPostdata(server.client(), readBuf, len);
-				
-						if (len2 > 0)
-						{
-							postLength -= len2;
-
-							gFileFifo.push((char *)readBuf, len2);
-
-							
-							now = millis();
-						}
-					}
-					
-				}
-				else
-				{
-					rcv_end_flag = true;
-					break;
-				}
-				yield();
-			
-				
-			}while (millis() - now < 10000);
-		}
-		
-		if(upload_success || rcv_end_flag )
-		{
-			server.send(200, FPSTR(STR_MIME_APPLICATION_JSON), FPSTR(STR_JSON_ERR_0));	
-		}
-		//if((millis() - now >= 10000) || upload_error)
-		else
-		{
-			
-			//Serial.print("len:");
-			//Serial.println(gFileFifo.left() );
-			
-			//Serial.print("postLength:");
-			//Serial.println(postLength );
-			if(Serial.baudRate() != 115200)
-			{
-				Serial.flush();
-				Serial.begin(115200);
-				// Serial.begin(4500000);
-			}
-			
-			//Serial.println("timeout" );
-			
-			
-			transfer_file_flag = false;
-			rcv_end_flag = false;
-			transfer_state = TRANSFER_IDLE;
-			server.send(500, FPSTR(STR_MIME_APPLICATION_JSON), FPSTR(STR_JSON_ERR_500_NO_DATA_RECEIVED));	
-		}
-		
-  	}
-	else
+void handleUpload()
+{
+	if((transfer_file_flag) || (transfer_state != TRANSFER_IDLE) || (gPrinterInf.print_state != PRINTER_IDLE))
 	{
-		
-		server.send(500, FPSTR(STR_MIME_APPLICATION_JSON), FPSTR(STR_JSON_ERR_500_NO_FILENAME_PROVIDED));	
+		server.send(409, FPSTR(STR_MIME_TEXT_PLAIN), FPSTR("409 Conflict"));
 		return;
 	}
-	
 
-		 
-  }
+	if(!server.hasArg((const char *) "X-Filename"))
+	{
+		server.send(500, FPSTR(STR_MIME_APPLICATION_JSON), FPSTR(STR_JSON_ERR_500_NO_FILENAME_PROVIDED));
+		return;
+	}
 
-  
+	String fileName = server.arg((const char *) "X-Filename");
+	if(uploadToPrinter(fileName, server.getPostLength()) == UPLOAD_OK)
+		server.send(200, FPSTR(STR_MIME_APPLICATION_JSON), FPSTR(STR_JSON_ERR_0));
+	else
+		server.send(500, FPSTR(STR_MIME_APPLICATION_JSON), FPSTR(STR_JSON_ERR_500_NO_DATA_RECEIVED));
+}
 
+/**
+ * GET /api/version
+ *
+ * The text starts with "OctoPrint" because PrusaSlicer's OctoPrint host requires that, and its
+ * PrusaLink host accepts "OctoPrint" or "PrusaLink". "upload-by-put" makes the PrusaLink host
+ * upload with PUT /api/v1/files/... (see handleApiFilesPut).
+ */
+void handleApiVersion()
+{
+	server.send(200, FPSTR(STR_MIME_APPLICATION_JSON),
+		FPSTR("{\"api\":\"0.1\",\"server\":\"1.0.0\",\"text\":\"OctoPrint (MKS WiFi)\",\"capabilities\":{\"upload-by-put\":true}}"));
+}
+
+/**
+ * PUT /api/v1/files/<storage>/<path>   (PrusaLink)
+ *
+ * The body is the file. The file name is the last part of the path, and the file goes
+ * to the printer's media whatever <storage> says. With the header "Print-After-Upload: ?1"
+ * the file is then selected and started with M23 / M24.
+ */
+void handleApiFilesPut()
+{
+	String uri = server.uri();
+	String fileName = uri.substring(uri.lastIndexOf('/') + 1);
+	urldecode(fileName);
+
+	if(uri.length() <= strlen("/api/v1/files/") || fileName.length() == 0)
+	{
+		server.send(400, FPSTR(STR_MIME_TEXT_PLAIN), FPSTR("Bad Request"));
+		return;
+	}
+
+	const int result = uploadToPrinter(fileName, server.getPostLength());
+	if(result == UPLOAD_CONFLICT)
+	{
+		server.send(409, FPSTR(STR_MIME_TEXT_PLAIN), FPSTR("409 Conflict"));
+		return;
+	}
+	if(result != UPLOAD_OK)
+	{
+		server.send(500, FPSTR(STR_MIME_APPLICATION_JSON), FPSTR(STR_JSON_ERR_500_NO_DATA_RECEIVED));
+		return;
+	}
+
+	if(server.header("Print-After-Upload") == "?1")
+		startPrintSoon(fileName);
+
+	server.send(201, FPSTR(STR_MIME_APPLICATION_JSON), FPSTR("{}"));
+}
+
+/**
+ * POST /api/files/<location>   (OctoPrint)
+ *
+ * A multipart form with the file in a "file" part and the optional fields "print" and
+ * "path". The file goes to the printer's media whatever <location> and "path" say.
+ * handleApiFilesUpload() gets the file part as it arrives and sends it to the printer;
+ * handleApiFilesPost() runs after the whole form has been read and sends the reply.
+ * With print=true the file is then selected and started with M23 / M24.
+ */
+#define API_UPLOAD_NONE -1
+int apiUploadResult = API_UPLOAD_NONE;
+String apiUploadName;
+
+void handleApiFilesUpload()
+{
+	HTTPUpload &upload = server.upload();
+
+	switch(upload.status)
+	{
+		case UPLOAD_FILE_START:
+			apiUploadName = upload.filename;
+			apiUploadName = apiUploadName.substring(apiUploadName.lastIndexOf('/') + 1);
+			apiUploadResult = apiUploadName.length() ? uploadBegin(apiUploadName, 0) : UPLOAD_FAILED;
+			break;
+
+		case UPLOAD_FILE_WRITE:
+			if(apiUploadResult == UPLOAD_OK)
+				apiUploadResult = uploadWrite(upload.buf, upload.currentSize);
+			break;
+
+		case UPLOAD_FILE_END:
+			if(apiUploadResult == UPLOAD_OK)
+				apiUploadResult = uploadEnd();
+			break;
+
+		case UPLOAD_FILE_ABORTED:
+			if(apiUploadResult == UPLOAD_OK)
+				apiUploadResult = uploadAbort();
+			break;
+	}
+}
+
+void handleApiFilesPost()
+{
+	const int result = apiUploadResult;
+	apiUploadResult = API_UPLOAD_NONE;
+
+	if(result == API_UPLOAD_NONE)
+	{
+		server.send(400, FPSTR(STR_MIME_TEXT_PLAIN), FPSTR("Bad Request"));
+		return;
+	}
+	if(result == UPLOAD_CONFLICT)
+	{
+		server.send(409, FPSTR(STR_MIME_TEXT_PLAIN), FPSTR("409 Conflict"));
+		return;
+	}
+	if(result != UPLOAD_OK)
+	{
+		server.send(500, FPSTR(STR_MIME_APPLICATION_JSON), FPSTR(STR_JSON_ERR_500_NO_DATA_RECEIVED));
+		return;
+	}
+
+	if(server.arg("print") == "true")
+		startPrintSoon(apiUploadName);
+
+	String reply = "{\"files\":{\"local\":{\"name\":\"";
+	reply.concat(apiUploadName);
+	reply.concat("\",\"origin\":\"local\"}},\"done\":true}");
+	server.send(201, FPSTR(STR_MIME_APPLICATION_JSON), reply);
 }
 
 #if 0

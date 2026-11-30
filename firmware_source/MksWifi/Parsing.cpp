@@ -157,7 +157,7 @@ bool RepRapWebServer::_parseRequest(WiFiClient& client, uint32_t &postLength)
     if (!isForm)
     {
 #if 1   // DC42
-      if (_servingPrinter && method == HTTP_POST && contentLength != 0)
+      if (_servingPrinter && (method == HTTP_POST || method == HTTP_PUT) && contentLength != 0)
       {
         postLength = contentLength;     // tell caller that there is postdata to read
         _parseArguments(searchStr);
