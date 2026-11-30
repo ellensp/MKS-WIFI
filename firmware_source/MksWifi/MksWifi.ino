@@ -23,7 +23,7 @@ extern "C" {
 #include "user_interface.h"     // for struct rst_info
 }
 
-char* firmwareVersion = "C1.0.4_201109_beta";
+char* firmwareVersion = "C1.1.0_261130";
 
 
 

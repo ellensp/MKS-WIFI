@@ -1,3 +1,48 @@
+# This fork: upload straight from PrusaSlicer
+
+This fork adds upload interfaces that slicers already know, so a file can be sent to the printer's SD card (and started) from the slicer with no plug-in.
+
+## What is added
+
+- **OctoPrint upload.** `GET /api/version` and `POST /api/files/local` (multipart form with `file`, and optionally `print=true`). In PrusaSlicer choose the host type *OctoPrint* and enter the module's IP address. No API key is checked.
+- **PrusaLink upload.** `PUT /api/v1/files/<storage>/<file name>`, with `Print-After-Upload: ?1` to start the print. In PrusaSlicer choose the host type *PrusaLink*.
+- **Print after upload.** For both, the module selects and starts the file with `M23` and `M24` once the upload is complete.
+- **Binary G-code (.bgcode).** A `.bgcode` upload is decoded in the module as it arrives and stored on the card as plain G-code, in a file named `.gcode`. The printer's firmware needs no bgcode support. If the printer reports `Cap:BINARY_GCODE:1` in its `M115` reply, the file is stored as it was sent.
+- The original `POST /upload?X-Filename=<name>` (PrusaSlicer host type *MKS*, Cura MKS plug-in) still works.
+
+Not included: printer status or job control through the OctoPrint or PrusaLink interfaces (`/api/printer`, `/api/job`). Only upload and print-after-upload are there.
+
+## Fixes
+
+- A file smaller than one fragment (about 1 KB) could be sent without its end-of-file mark, which left the printer waiting for more data. The end is now marked reliably.
+- File names are shortened to 29 characters, keeping the extension. Marlin releases up to 2.1.3 hold the name in 30-byte buffers and can reset on a longer one.
+- An HTTP reply to an upload is sent only after the printer has closed the file, so a request that follows straight away (another upload, or `M23`) finds the printer ready.
+
+## Firmware files
+
+`firmware_release/` holds two builds of this fork, version `C1.1.0_261130`:
+
+| File | Binary G-code uploads |
+| --- | --- |
+| `MksWifi.bin` | decoded and stored as plain G-code |
+| `MksWifi_no_bgcode.bin` | stored unchanged |
+
+Use `MksWifi_no_bgcode.bin` only if you want `.bgcode` files kept as they are. **Rename it to `MksWifi.bin` before copying it to the card**; the printer only looks for that name.
+
+To install:
+
+1. Copy `MksWifi.bin` to the root of the printer's SD card.
+2. Restart the printer. Marlin sends the file to the module at startup and then renames it to `MKSWIFI.CUR`. With the card already in the printer, `M587 U` does the same without a restart.
+3. Open `http://<module IP>/api/version` in a browser. A reply starting `{"api":"0.1"` means the new firmware is running.
+
+To build your own, the option is `BGCODE_DECODE` in `firmware_source/MksWifi/Config.h` (1 by default, 0 to store `.bgcode` unchanged).
+
+Tested on an MKS Robin Nano V3 with the MKS ESP8266 module and Marlin, with PrusaSlicer's OctoPrint, PrusaLink and MKS host types.
+
+The decoder uses [heatshrink](https://github.com/atomicobject/heatshrink) (ISC licence, see `firmware_source/MksWifi/heatshrink_LICENSE`).
+
+The rest of this page is Makerbase's original README.
+
 # Features
 Based on ESP8266 WIFI Module, Makerbase develp more useful function facing to the 3d printing:
 
