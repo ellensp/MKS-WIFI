@@ -41,6 +41,49 @@ Tested on an MKS Robin Nano V3 with the MKS ESP8266 module and Marlin, with Prus
 
 The decoder uses [heatshrink](https://github.com/atomicobject/heatshrink) (ISC licence, see `firmware_source/MksWifi/heatshrink_LICENSE`).
 
+## ESP32 port
+
+`firmware_source/MksWifiEsp32/` is the same firmware for ESP32 modules, such as the BTT ESP32E and other ESP32-WROOM boards. It speaks the same protocol to the printer and has the same upload interfaces: OctoPrint, PrusaLink, MKS `/upload`, and `.bgcode` decoding. The protocol, upload and bgcode code is shared with the ESP8266 sketch in `firmware_source/MksWifi/`.
+
+**Status:** tested with an MKS TinyBee (ESP32-WROOM-32U) standing in for a module, wired to the WiFi header of an MKS Robin Nano V3 running Marlin. All four upload types store the file, and `.bgcode` uploads of 149 KB and 1.8 MB arrive decoded at the right size. It has not been run on a BTT ESP32E module yet.
+
+Build and flash with [PlatformIO](https://platformio.org/), over the module's USB or serial adapter:
+
+```
+cd firmware_source/MksWifiEsp32
+pio run -e esp32 -t upload
+```
+
+Flashing from the printer's SD card (`MksWifi.bin`) is for the ESP8266 module only.
+
+The module starts as an access point named `MKSWIFI` plus four hex digits, at `192.168.4.1`.
+
+Pins are set in `src/Config.h`, or with build flags as the `tinybee` environment in `platformio.ini` does:
+
+| Setting | Default | Use |
+| --- | --- | --- |
+| `PRINTER_SERIAL`, `PRINTER_RX_PIN`, `PRINTER_TX_PIN` | `Serial`, GPIO3, GPIO1 | serial link to the printer |
+| `MCU_READY_PIN` | GPIO4 | input, low when the printer is ready to receive |
+| `ESP_REQ_PIN` | GPIO0 | output, the module has a frame to send |
+
+On a board with a USB serial chip, UART0 is also wired to that chip, so use another UART for the printer. The `tinybee` environment does this for an MKS TinyBee wired from its EXP2 header:
+
+| TinyBee EXP2 | Printer WiFi header |
+| --- | --- |
+| pin 3 (GPIO14, RX) | TX |
+| pin 6 (GPIO23, TX) | RX |
+| pin 1 (GPIO19, ready) | IO1 |
+| GND | GND |
+
+Leave EXP2 pin 2 (GPIO18, the request line) unconnected: Marlin doesn't read the module's request line. Take the SD card out of the TinyBee, since these pins are also its SD card's.
+
+Two things in the ESP32 Arduino core (3.0.4) needed a workaround:
+
+- **`WebServer` drops the URL arguments of a request whose body is read raw**, so `/upload?X-Filename=<name>` had no file name. `lib/WebServer` is a copy of the core's library with one added line in `src/Parsing.cpp` (see its README).
+- **The file-transfer baud rate was 2% off.** A UART started at 1 Mbaud or less keeps a 1 MHz clock, and a later change to 1958400 gives 2000000. The printer then receives none of the file. The UART is started at 1958400 and then set to 115200, which selects the 80 MHz clock.
+
+Not included: the web pages the ESP8266 firmware serves from its file system. The upload interfaces don't need them.
+
 The rest of this page is Makerbase's original README.
 
 # Features
