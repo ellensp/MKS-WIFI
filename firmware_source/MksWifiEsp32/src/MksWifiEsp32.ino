@@ -1036,7 +1036,9 @@ void loop()
 													{
 														if(gcode.startsWith("M23") || gcode.startsWith("M24"))
 														 {
-														 	gPrinterInf.print_state = PRINTER_PRINTING;
+														 	// M23 only selects a file. The print starts with M24.
+														 	if(gcode.startsWith("M24"))
+														 		gPrinterInf.print_state = PRINTER_PRINTING;
 															gPrinterInf.print_file_inf.file_name = "";
 															gPrinterInf.print_file_inf.file_size = 0;
 															gPrinterInf.print_file_inf.print_rate = 0;
