@@ -22,12 +22,14 @@ Not included: printer status or job control through the OctoPrint or PrusaLink i
 
 ## Firmware files
 
-`firmware_release/` holds two builds of this fork, version `C1.1.0_261130`:
+`firmware_release/` holds two builds of this fork, version `C1.2.0_261204`:
 
 | File | Binary G-code uploads |
 | --- | --- |
 | `MksWifi.bin` | decoded and stored as plain G-code |
 | `MksWifi_no_bgcode.bin` | stored unchanged |
+
+These two are for the ESP8266 module. `firmware_release/esp32/MksWifi.bin` is the same version for ESP32 modules (see [ESP32 port](#esp32-port)).
 
 Use `MksWifi_no_bgcode.bin` only if you want `.bgcode` files kept as they are. **Rename it to `MksWifi.bin` before copying it to the card**; the printer only looks for that name.
 
@@ -47,16 +49,19 @@ The decoder uses [heatshrink](https://github.com/atomicobject/heatshrink) (ISC l
 
 `firmware_source/MksWifiEsp32/` is the same firmware for ESP32 modules, such as the BTT ESP32E and other ESP32-WROOM boards. It speaks the same protocol to the printer and has the same upload interfaces: OctoPrint, PrusaLink, MKS `/upload`, and `.bgcode` decoding. The protocol, upload and bgcode code is shared with the ESP8266 sketch in `firmware_source/MksWifi/`.
 
-**Status:** tested with an MKS TinyBee (ESP32-WROOM-32U) standing in for a module, wired to the WiFi header of an MKS Robin Nano V3 running Marlin. All four upload types store the file, and `.bgcode` uploads of 149 KB and 1.8 MB arrive decoded at the right size. It has not been run on a BTT ESP32E module yet.
+**Status:** tested on a BTT ESP32 WiFi module (ESP32-WROOM-32U) on a BTT SKR 3, and with an MKS TinyBee (ESP32-WROOM-32U) standing in for a module on the WiFi headers of an MKS Robin Nano V3 and a BTT SKR 3, all running Marlin. All four upload types store the file intact, and `.bgcode` uploads up to 5.7 MB arrive decoded.
 
-Build and flash with [PlatformIO](https://platformio.org/), over the module's USB or serial adapter:
+`firmware_release/esp32/MksWifi.bin` is a ready-made build. It is the module's whole flash from address 0: bootloader, partition table and application, for a 4 MB module. Two ways to install it:
+
+- **From the printer's SD card**, if the printer's Marlin can flash ESP32 modules: copy the file to the root of the card as `MksWifi.bin` and restart the printer, or send `M587 U`. A Marlin without ESP32 support fails to update the module and leaves it unchanged.
+- **With a serial adapter**, with the module in download mode: `esptool.py --chip esp32 write_flash 0x0 MksWifi.bin`.
+
+To build your own with [PlatformIO](https://platformio.org/) and flash it over the module's USB or serial adapter:
 
 ```
 cd firmware_source/MksWifiEsp32
 pio run -e esp32 -t upload
 ```
-
-Flashing from the printer's SD card (`MksWifi.bin`) is for the ESP8266 module only.
 
 The module starts as an access point named `MKSWIFI` plus four hex digits, at `192.168.4.1`.
 
