@@ -1938,10 +1938,11 @@ static void scan_wifi_msg_handle()
 	uint8_t node_lenth;
 	int8_t signal_rssi;
 	
+	// Scanning needs the station interface. Add it beside the access point for the scan:
+	// switching to station mode alone would take the access point down.
 	if(currentState == OperatingState::AccessPoint)
 	{
-		WiFi.mode(WIFI_STA);
-		WiFi.disconnect();
+		WiFi.mode(WIFI_AP_STA);
 		delay(100);
 	}
 	
@@ -2008,6 +2009,9 @@ static void scan_wifi_msg_handle()
 		
 	}
 	//Serial.println("");
+
+	if(currentState == OperatingState::AccessPoint)
+		WiFi.mode(WIFI_AP);
 }
 
 
