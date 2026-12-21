@@ -9,6 +9,7 @@ This fork adds upload interfaces that slicers already know, so a file can be sen
 - **Print after upload.** For both, the module selects and starts the file with `M23` and `M24` once the upload is complete.
 - **Binary G-code (.bgcode).** A `.bgcode` upload is decoded in the module as it arrives and stored on the card as plain G-code, in a file named `.gcode`. The printer's firmware needs no bgcode support. If the printer reports `Cap:BINARY_GCODE:1` in its `M115` reply, the file is stored as it was sent.
 - The original `POST /upload?X-Filename=<name>` (PrusaSlicer host type *MKS*, Cura MKS plug-in) still works.
+- **MAC address.** The status the module sends to the printer includes the MAC address of the interface in use, for printer firmware that shows it.
 
 Not included: printer status or job control through the OctoPrint or PrusaLink interfaces (`/api/printer`, `/api/job`). Only upload and print-after-upload are there.
 

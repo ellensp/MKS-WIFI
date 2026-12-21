@@ -1339,7 +1339,16 @@ int package_net_para()
 	uart_send_package[UART_PROTCL_DATA_OFFSET + wifi_name_len + wifi_key_len + host_len + id_len + 15]  = ver_len;
 	memcpy(&uart_send_package[UART_PROTCL_DATA_OFFSET + wifi_name_len + wifi_key_len + host_len + id_len + 16], firmwareVersion, ver_len);
 		
-	dataLen = wifi_name_len + wifi_key_len + host_len + id_len + ver_len + 16;
+	// MAC address of the interface in use, after the version: a length byte (6) and the six bytes
+	uint8_t mac[6];
+	if(currentState == OperatingState::AccessPoint)
+		WiFi.softAPmacAddress(mac);
+	else
+		WiFi.macAddress(mac);
+	uart_send_package[UART_PROTCL_DATA_OFFSET + wifi_name_len + wifi_key_len + host_len + id_len + ver_len + 16] = sizeof(mac);
+	memcpy(&uart_send_package[UART_PROTCL_DATA_OFFSET + wifi_name_len + wifi_key_len + host_len + id_len + ver_len + 17], mac, sizeof(mac));
+
+	dataLen = wifi_name_len + wifi_key_len + host_len + id_len + ver_len + 16 + 1 + sizeof(mac);
 	uart_send_package[UART_PROTCL_DATA_OFFSET + 4] = 8080 & 0xff;
 	uart_send_package[UART_PROTCL_DATA_OFFSET + 5] = (8080 >> 8 )& 0xff;
 
