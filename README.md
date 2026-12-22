@@ -24,7 +24,7 @@ Not included: printer status or job control through the OctoPrint or PrusaLink i
 
 ## Firmware files
 
-`firmware_release/` holds two builds of this fork, version `C1.3.0_261221`:
+`firmware_release/` holds two builds of this fork, version `C1.3.1_261222`:
 
 | File | Binary G-code uploads |
 | --- | --- |
