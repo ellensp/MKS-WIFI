@@ -230,6 +230,7 @@ void handleApiVersion();
 void handleApiFilesPut();
 void startPendingPrint();
 void startPrintSoon(const String &fileName);
+void mapSelectName(String &gcode);
 void handleApiFilesPost();
 void handleApiFilesUpload();
 void  handleUpload();
@@ -1049,6 +1050,7 @@ void loop()
 															printFinishFlag = false;
 														 }
 													}
+													mapSelectName(gcode);
 													gcodeM3.concat(gcode);
 													
 												}
@@ -2812,6 +2814,42 @@ static void fitFileName(String &name)
 }
 
 /**
+ * Change a file name to the one the file is stored under on the printer: a .bgcode file
+ * that is decoded here is stored as .gcode, and a long name is shortened.
+ * Return true for a file that is decoded.
+ */
+static bool storedFileName(String &name)
+{
+	bool decode = false;
+#if BGCODE_DECODE
+	decode = !printerTakesBGCode && BGCodeDecoder::isBGCodeName(name.c_str());
+	if(decode)
+		name = name.substring(0, name.length() - strlen(".bgcode")) + ".gcode";
+#endif
+	fitFileName(name);
+	return decode;
+}
+
+/**
+ * A client that uploaded a file selects it with "M23 <name>", using the name it sent.
+ * Change the name in the line to the one the file was stored under.
+ */
+void mapSelectName(String &gcode)
+{
+	if(!gcode.startsWith("M23 ")) return;
+
+	int end = gcode.length();
+	while(end > 4 && (gcode[end - 1] == '\n' || gcode[end - 1] == '\r' || gcode[end - 1] == ' ')) end--;
+	int start = gcode.lastIndexOf('/', end - 1) + 1;
+	if(start < 4) start = 4;
+	if(start >= end) return;
+
+	String name = gcode.substring(start, end);
+	storedFileName(name);
+	gcode = gcode.substring(0, start) + name + gcode.substring(end);
+}
+
+/**
  * Start a file transfer to the printer's media: send the first frame with the file name
  * and wait for the printer to open the file. 'fileLen' is only informative for the
  * printer, which takes the end of the file from the flag on the last fragment.
@@ -2826,12 +2864,10 @@ static int uploadBegin(String &FileName, uint32_t fileLen)
 	uint32_t now;
 
 #if BGCODE_DECODE
-	bgcodeDecoding = !printerTakesBGCode && BGCodeDecoder::isBGCodeName(FileName.c_str());
-	if(bgcodeDecoding)
-		FileName = FileName.substring(0, FileName.length() - strlen(".bgcode")) + ".gcode";
+	bgcodeDecoding = storedFileName(FileName);
+#else
+	storedFileName(FileName);
 #endif
-
-	fitFileName(FileName);
 
 	if((transfer_file_flag) || (gPrinterInf.print_state != PRINTER_IDLE))
 		return UPLOAD_CONFLICT;
@@ -3098,8 +3134,9 @@ void handleApiFilesPut()
 		return;
 	}
 
+	// The name the file was stored under, which uploadBegin() may have shortened or changed to .gcode
 	if(server.header("Print-After-Upload") == "?1")
-		startPrintSoon(fileName);
+		startPrintSoon(apiUploadName);
 
 	server.send(201, FPSTR(STR_MIME_APPLICATION_JSON), FPSTR("{}"));
 }
