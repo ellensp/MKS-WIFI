@@ -43,6 +43,40 @@ typedef enum
 } UPDATE_RESULT;
 
 UPDATE_RESULT Update_result = UPDATE_UNKNOW_ERROR;;
+
+/**
+ * The released MksWifi.bin is the module's whole flash from address 0 (bootloader, partition
+ * table, application), which is what the printer writes with M587 U. An update over the web
+ * page only takes the application, so skip the part of such a file that comes before it.
+ * A file that starts with an application image is used as it is.
+ */
+#define ESP_IMAGE_MAGIC   0xE9
+#define FLASH_IMAGE_APP   0x10000   // Where the application starts in the whole-flash file
+static uint32_t updateSkip = 0;    // Bytes still to leave out
+static bool updateStarted = false; // The first bytes of the file have been looked at
+
+// The released file is MksWifi.bin, the name the printer looks for on its card
+static bool isFirmwareName(const String &name)
+{
+	return name.startsWith(FIRMWARE_FILE_NAME) || name.startsWith("MksWifi.bin");
+}
+
+static bool writeUpdateData(uint8_t *data, size_t len)
+{
+	if(!updateStarted)
+	{
+		updateStarted = true;
+		updateSkip = (len > 0 && data[0] != ESP_IMAGE_MAGIC) ? FLASH_IMAGE_APP : 0;
+	}
+	if(updateSkip)
+	{
+		const size_t n = len < updateSkip ? len : updateSkip;
+		updateSkip -= n;
+		data += n;
+		len -= n;
+	}
+	return len == 0 || Update.write(data, len) == len;
+}
 	
 //void ESP8266HTTPUpdateServer::setup(ESP8266WebServer *server, const char * path, const char * username, const char * password)
 void MksHTTPUpdateServer::setup(WebServer *server,  const char * username, const char * password)
@@ -104,7 +138,7 @@ void MksHTTPUpdateServer::setup(WebServer *server,  const char * username, const
 			return;
 			}*/
 
-			if((!upload.filename.startsWith(FIRMWARE_FILE_NAME))
+			if((!isFirmwareName(upload.filename))
 				&& (!upload.filename.startsWith("MksWifi_WebView.bin")))
 			{
 				Update_result = UPDATE_FILE_ERROR;
@@ -135,7 +169,7 @@ void MksHTTPUpdateServer::setup(WebServer *server,  const char * username, const
 			if(uri.startsWith("/update_sketch") )
 			{
 				
-				if(upload.filename.startsWith(FIRMWARE_FILE_NAME))
+				if(isFirmwareName(upload.filename))
 				{
 					// The image's size isn't known yet. The update checks the image is for this chip.
 					res = Update.begin(UPDATE_SIZE_UNKNOWN);
@@ -168,6 +202,8 @@ void MksHTTPUpdateServer::setup(WebServer *server,  const char * username, const
 			}
 
 			transfer_file_flag = true;
+			updateStarted = false;
+			updateSkip = 0;
 
 		//	Serial.printf("Ready to write\n");
 
@@ -183,7 +219,7 @@ void MksHTTPUpdateServer::setup(WebServer *server,  const char * username, const
 			if (_serial_output) 
 				Serial.printf(".");
 		
-			if(Update.write(upload.buf, upload.currentSize) != upload.currentSize)
+			if(!writeUpdateData(upload.buf, upload.currentSize))
 			{
 				if (_serial_output) 
 					Update.printError(Serial);
