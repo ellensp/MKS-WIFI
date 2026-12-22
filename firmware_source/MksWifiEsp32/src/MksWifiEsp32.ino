@@ -23,7 +23,7 @@
 //#include "MksWifi.h"
 
 
-char* firmwareVersion = "C1.3.1_261222";
+char* firmwareVersion = "C1.3.2_261222";
 
 
 

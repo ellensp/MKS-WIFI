@@ -24,7 +24,7 @@ Not included: printer status or job control through the OctoPrint or PrusaLink i
 
 ## Firmware files
 
-`firmware_release/` holds two builds of this fork, version `C1.3.1_261222`:
+`firmware_release/` holds two builds of this fork, version `C1.3.2_261222`:
 
 | File | Binary G-code uploads |
 | --- | --- |
@@ -53,9 +53,10 @@ The decoder uses [heatshrink](https://github.com/atomicobject/heatshrink) (ISC l
 
 **Status:** tested on a BTT ESP32 WiFi module (ESP32-WROOM-32U) on a BTT SKR 3, and with an MKS TinyBee (ESP32-WROOM-32U) standing in for a module on the WiFi headers of an MKS Robin Nano V3 and a BTT SKR 3, all running Marlin. All four upload types store the file intact, and `.bgcode` uploads up to 5.7 MB arrive decoded.
 
-`firmware_release/esp32/MksWifi.bin` is a ready-made build. It is the module's whole flash from address 0: bootloader, partition table and application, for a 4 MB module. Two ways to install it:
+`firmware_release/esp32/MksWifi.bin` is a ready-made build. It is the module's whole flash from address 0: bootloader, partition table and application, for a 4 MB module. Three ways to install it:
 
 - **From the printer's SD card**, if the printer's Marlin can flash ESP32 modules: copy the file to the root of the card as `MksWifi.bin` and restart the printer, or send `M587 U`. A Marlin without ESP32 support fails to update the module and leaves it unchanged.
+- **From the module's web page**, if the module already runs this firmware, version C1.3.2 or later: open the module's address in a browser, choose the file under "wifi firmware" and press "update". The module restarts with the new version, which the page shows under "Update". Keep the file name `MksWifi.bin`. Earlier versions answer "File error" to this file.
 - **With a serial adapter**, with the module in download mode: `esptool.py --chip esp32 write_flash 0x0 MksWifi.bin`.
 
 To build your own with [PlatformIO](https://platformio.org/) and flash it over the module's USB or serial adapter:
