@@ -13,6 +13,12 @@ This fork adds upload interfaces that slicers already know, so a file can be sen
 
 Not included: printer status or job control through the OctoPrint or PrusaLink interfaces (`/api/printer`, `/api/job`). Only upload and print-after-upload are there.
 
+## Pronterface over TCP
+
+The module accepts raw G-code over TCP port `8080`. In Pronterface, connect to the module's IP address and port `8080`; the baud-rate setting does not affect a TCP connection. The ESP32 keeps an incomplete command until its line ending arrives, since a TCP read can contain part of a G-code line.
+
+Full command replies also require Marlin-side MKS Wi-Fi reply routing. The MKS module is not a Marlin serial host port, so stock Marlin does not automatically send queued-command output such as `M114` back over the Wi-Fi link. The companion Marlin changes are separate from this repository. Only one TCP client is supported at a time.
+
 ## Fixes
 
 - A file smaller than one fragment (about 1 KB) could be sent without its end-of-file mark, which left the printer waiting for more data. The end is now marked reliably.

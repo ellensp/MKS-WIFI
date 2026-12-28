@@ -111,10 +111,14 @@ struct QUEUE
 } ;
 
 struct QUEUE cmd_queue;
+// Keep TCP input framing separate from the UART reply parser below.
+struct QUEUE tcp_cmd_queue;
 
 
 char cmd_fifo[100] = {0};
 int cmd_index = 0;
+char tcp_cmd_fifo[100] = {0};
+int tcp_cmd_index = 0;
 
 
 #define UDP_PORT	8989
@@ -839,6 +843,11 @@ void loop()
 					serverClients[i].stop();
 				  }
 				  serverClients[i] = tcp.available();
+				  // A TCP read is not a G-code line boundary. Reset the line parser only
+				  // when a new client connects, and retain partial commands between reads.
+				  init_queue(&tcp_cmd_queue);
+				  tcp_cmd_index = 0;
+				  memset(tcp_cmd_fifo, 0, sizeof(tcp_cmd_fifo));
 				}
 				if (tcp.hasClient())
 				{
@@ -910,36 +919,31 @@ void loop()
 								String gcodeM3 = "";
 							
 								
-								init_queue(&cmd_queue);
-								
-								cmd_index = 0;
-								memset(cmd_fifo, 0, sizeof(cmd_fifo));
 								while(j < readSize)
 								{
 									if((readStr[j] == '\r') || (readStr[j] == '\n'))
 									{
-										if((cmd_index) > 1)
+										if((tcp_cmd_index) > 1)
 										{
-											cmd_fifo[cmd_index] = '\n';
-											cmd_index++;
+											tcp_cmd_fifo[tcp_cmd_index] = '\n';
+											tcp_cmd_index++;
 
-											
-											push_queue(&cmd_queue, cmd_fifo, cmd_index);
+											push_queue(&tcp_cmd_queue, tcp_cmd_fifo, tcp_cmd_index);
 										}
-										memset(cmd_fifo, 0, sizeof(cmd_fifo));
-										cmd_index = 0;
+										memset(tcp_cmd_fifo, 0, sizeof(tcp_cmd_fifo));
+										tcp_cmd_index = 0;
 									}
 									else if(readStr[j] == '\0')
 										break;
 									else
 									{
-										if(cmd_index >= sizeof(cmd_fifo))
+										if(tcp_cmd_index >= sizeof(tcp_cmd_fifo))
 										{
-											memset(cmd_fifo, 0, sizeof(cmd_fifo));
-											cmd_index = 0;
+											memset(tcp_cmd_fifo, 0, sizeof(tcp_cmd_fifo));
+											tcp_cmd_index = 0;
 										}
-										cmd_fifo[cmd_index] = readStr[j];
-										cmd_index++;
+										tcp_cmd_fifo[tcp_cmd_index] = readStr[j];
+										tcp_cmd_index++;
 									}
 
 									j++;
@@ -948,7 +952,7 @@ void loop()
 									yield();
 								
 								}
-								while(pop_queue(&cmd_queue, cmd_line, sizeof(cmd_line)) >= 0)		
+								while(pop_queue(&tcp_cmd_queue, cmd_line, sizeof(cmd_line)) >= 0)
 								{
 									{
 										/*transfer gcode*/
